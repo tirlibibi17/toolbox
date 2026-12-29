@@ -1,0 +1,95 @@
+# Toolbox
+
+A Windows tray app that shows which of your tools have a new version, and
+updates them in one click.
+
+It is made for small tools that are published as GitHub releases with an
+installer. Install Toolbox on each PC: they all use the same list of tools.
+
+## Features
+
+- **One window** with the installed version, the latest version and the status
+  of each tool.
+- **Automatic check** at startup and every 6 hours. One notification tells you
+  about all the new versions, and only once for each. The tray icon has an
+  orange dot while updates are waiting.
+- **Update** one tool, or **Update all**. Your installation choices are kept,
+  and a tool that was running is started again.
+- **Install** the tools that a PC does not have yet.
+- **What's new** and the GitHub page of each tool, in the **...** menu.
+- **Hide on this PC** the tools that you do not need there.
+
+Click the tray icon to open the window. Right-click it for the menu.
+
+## The list of tools
+
+The list is [`tools.json`](tools.json) in this repository. To add a tool, edit
+the file on GitHub: every PC gets the change at its next check. There is no need
+for a new release of Toolbox.
+
+```json
+{
+  "name": "Desk Clock",
+  "description": "Desktop clock that stays on top",
+  "repo": "tirlibibi17/desk-clock",
+  "installer": "DeskClock-Setup-{version}.exe",
+  "app_id": "73F27994-7425-49BE-A26F-A1B11E7D1040",
+  "exe": "DeskClock.exe"
+}
+```
+
+- `installer`: name of the installer in the release.
+- `app_id`: the `AppId` of the tool's Inno Setup script, without braces. It is
+  used to find the installed version.
+- `exe`: name of the program, to know if it is running.
+
+The tool must be in a public repository. Its releases must have a tag such as
+`1.2.0` or `v1.2.0`, an [Inno Setup](https://jrsoftware.org/isinfo.php)
+installer and a `SHA256SUMS.txt` file.
+
+An entry with a mistake is left out. The log tells why.
+
+## Good to know
+
+- Toolbox sees installed copies only, not portable ones.
+- Updating a tool that is running closes it at once. Toolbox asks first.
+- Wireproxy UI starts again after an update, but you have to start the tunnel
+  again yourself.
+- Whoever can change `tools.json` or publish a release of a tool decides what
+  gets installed on your PCs. Protect the GitHub account.
+- The settings, the log and a copy of the list are in `%APPDATA%\Toolbox`.
+
+## Download
+
+The [Releases](../../releases) page has two files. Neither needs Python.
+
+- **Toolbox-Setup-x.y.z.exe**: installer. Installs for the current user without
+  admin rights, and has an uninstaller.
+- **Toolbox.exe**: portable version, just run it.
+
+The installed version checks for a new Toolbox at startup and then once a day,
+and offers to install it. The portable version opens the release page instead.
+
+## Run from source
+
+Requirements: Windows 10 or 11, Python 3.9+.
+
+```
+pip install -r requirements.txt
+pythonw toolbox.py
+```
+
+## Build and release
+
+GitHub Actions builds the exe and the installer on every push to `main`. It
+also tests them: it installs an old Desk Clock, and has Toolbox update it. To
+release, publish a release on GitHub with a new tag such as `1.0.0`. The build
+attaches the files, and the release notes are written from the commit history.
+
+The update of Toolbox itself comes from
+[app-updater](https://github.com/tirlibibi17/app-updater), which the tools
+share. `tools/make_icon.py` (needs Pillow) redraws the icons.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

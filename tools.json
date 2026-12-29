@@ -1,0 +1,36 @@
+{
+  "tools": [
+    {
+      "name": "Desk Clock",
+      "description": "Desktop clock that stays on top",
+      "repo": "tirlibibi17/desk-clock",
+      "installer": "DeskClock-Setup-{version}.exe",
+      "app_id": "73F27994-7425-49BE-A26F-A1B11E7D1040",
+      "exe": "DeskClock.exe"
+    },
+    {
+      "name": "QuickSwitch",
+      "description": "Jumps Open and Save dialogs to your Explorer folders",
+      "repo": "tirlibibi17/quickswitch-py",
+      "installer": "QuickSwitch-Setup-{version}.exe",
+      "app_id": "FE2C40CE-0808-48DA-85D2-0C4FA223721D",
+      "exe": "QuickSwitch.exe"
+    },
+    {
+      "name": "Replicon Export",
+      "description": "Exports Replicon timesheets to Excel",
+      "repo": "tirlibibi17/replicon-export",
+      "installer": "RepliconExport-Setup-{version}.exe",
+      "app_id": "C70F6992-A26D-4B6B-AAE5-5BBF6BE3571E",
+      "exe": "RepliconExport.exe"
+    },
+    {
+      "name": "Wireproxy UI",
+      "description": "Starts and stops wireproxy and Vivaldi",
+      "repo": "tirlibibi17/wireproxy-ui",
+      "installer": "WireproxyUI-Setup-{version}.exe",
+      "app_id": "176137EA-CF40-4F62-9452-73111136F415",
+      "exe": "WireproxyUI.exe"
+    }
+  ]
+}
