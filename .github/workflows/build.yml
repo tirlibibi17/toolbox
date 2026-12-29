@@ -55,15 +55,6 @@ jobs:
           pip install pillow   # screenshots of the window
           .\tests\smoketest.ps1 python toolbox.py
 
-      - name: Print the screenshots
-        if: always()
-        shell: python
-        run: |
-          import base64, glob, textwrap
-          for name in glob.glob("smoketest-*.png"):
-              for line in textwrap.wrap(base64.b64encode(open(name, "rb").read()).decode(), 200):
-                  print("PNG", name, line)
-
       - name: Build exe
         run: >
           pyinstaller --onefile --noconsole --icon icons/toolbox.ico --name Toolbox

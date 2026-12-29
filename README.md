@@ -3,6 +3,8 @@
 A Windows tray app that shows which of your tools have a new version, and
 updates them in one click.
 
+![The Toolbox window](docs/window.png)
+
 It is made for small tools that are published as GitHub releases with an
 installer. Install Toolbox on each PC: they all use the same list of tools.
 

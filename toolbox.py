@@ -56,6 +56,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "Toolbox"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 CHECK_INTERVAL_S = 6 * 3600
+RETRY_INTERVAL_S = 600             # when GitHub could not be reached
 FIRST_CHECK_DELAY_S = 5            # leave the network time to start
 
 # toolbox_version.py is written by the release build (GitHub Actions)
@@ -289,7 +290,7 @@ class Worker(threading.Thread):
         next_check = time.time() + FIRST_CHECK_DELAY_S
         while True:
             try:
-                job = self.jobs.get(timeout=30)
+                job = self.jobs.get(timeout=min(30, max(0.1, next_check - time.time())))
             except queue.Empty:
                 job = None
             if job is None and not self.app.smoke and time.time() >= next_check:
@@ -301,7 +302,8 @@ class Worker(threading.Thread):
             except Exception:
                 self.app.fail("error in the worker:\n" + traceback.format_exc())
             if job == self._check:
-                next_check = time.time() + CHECK_INTERVAL_S
+                failed = any(tool.error for tool in self.app.tools)
+                next_check = time.time() + (RETRY_INTERVAL_S if failed else CHECK_INTERVAL_S)
 
     def _check(self):
         self.checking = True
