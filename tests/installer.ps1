@@ -3,7 +3,10 @@
 param([string]$Version)
 $ErrorActionPreference = "Stop"
 $setup = "dist\Toolbox-Setup-$Version.exe"
-$p = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1" -PassThru -Wait
+$p = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1" -PassThru
+$null = $p.Handle   # keeps the exit code readable
+# not -Wait: it would also wait for the Toolbox that the installer starts
+if (-not $p.WaitForExit(120000)) { throw "the installer hangs" }
 if ($p.ExitCode -ne 0) { throw "the installer ended with code $($p.ExitCode)" }
 $uninstall = "Software\Microsoft\Windows\CurrentVersion\Uninstall"
 $entry = Get-ItemProperty "HKCU:\$uninstall\*", "HKLM:\$uninstall\*" -ErrorAction SilentlyContinue |
