@@ -31,6 +31,14 @@
       "installer": "WireproxyUI-Setup-{version}.exe",
       "app_id": "176137EA-CF40-4F62-9452-73111136F415",
       "exe": "WireproxyUI.exe"
+    },
+    {
+      "name": "Who Locks",
+      "description": "Finds which process locks a file or folder",
+      "repo": "tirlibibi17/who-locks",
+      "installer": "WhoLocks-Setup-{version}.exe",
+      "app_id": "5F6C841C-42E7-4A4F-AF01-30FFC73739DA",
+      "exe": "WhoLocks.exe"
     }
   ]
 }
