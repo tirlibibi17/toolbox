@@ -39,6 +39,14 @@
       "installer": "WhoLocks-Setup-{version}.exe",
       "app_id": "5F6C841C-42E7-4A4F-AF01-30FFC73739DA",
       "exe": "WhoLocks.exe"
+    },
+    {
+      "name": "xl-unlock",
+      "description": "Removes and restores Excel workbook protections",
+      "repo": "tirlibibi17/xl-unlock",
+      "installer": "XlUnlock-Setup-{version}.exe",
+      "app_id": "14332A0B-0AB8-4CEE-BA70-6196AE1F45BB",
+      "exe": "XlUnlock.exe"
     }
   ]
 }
