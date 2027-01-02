@@ -47,6 +47,14 @@
       "installer": "XlUnlock-Setup-{version}.exe",
       "app_id": "14332A0B-0AB8-4CEE-BA70-6196AE1F45BB",
       "exe": "XlUnlock.exe"
+    },
+    {
+      "name": "Teams Tools",
+      "description": "Mutes, hangs up and switches the camera in Teams calls",
+      "repo": "tirlibibi17/teams-tools",
+      "installer": "TeamsTools-Setup-{version}.exe",
+      "app_id": "BFAF1036-1B58-45F5-8C8C-B4AC1B3B1017",
+      "exe": "TeamsTools.exe"
     }
   ]
 }
