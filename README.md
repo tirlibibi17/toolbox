@@ -19,6 +19,7 @@ installer. Install Toolbox on each PC: they all use the same list of tools.
   and a tool that was running is started again.
 - **Install** the tools that a PC does not have yet.
 - **What's new** and the GitHub page of each tool, in the **...** menu.
+- **Private tools**, from a second list that only your PCs can read.
 - **Hide on this PC** the tools that you do not need there.
 
 Click the tray icon to open the window. Right-click it for the menu.
@@ -45,11 +46,34 @@ for a new release of Toolbox.
   used to find the installed version.
 - `exe`: name of the program, to know if it is running.
 
-The tool must be in a public repository. Its releases must have a tag such as
+A tool of this list must be in a public repository. Its releases must have a tag such as
 `1.2.0` or `v1.2.0`, an [Inno Setup](https://jrsoftware.org/isinfo.php)
 installer and a `SHA256SUMS.txt` file.
 
 An entry with a mistake is left out. The log tells why.
+
+## Private tools
+
+Tools in private repositories come from a second list, so that their names stay
+private too.
+
+1. Create a private repository for the list, with a `tools.json` file at its
+   root. The format is the same as above.
+2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens).
+   Select only the repository of the list and those of the tools. Give it one
+   permission: **Contents**, read-only.
+3. On each PC, right-click the tray icon and choose **Private tools...**. Type
+   the repository of the list, paste the token, and click **Connect**.
+
+Toolbox keeps the token in Windows Credential Manager. When it expires, the
+window says so: create another one and paste it in the same place.
+**Disconnect** removes the list and the token from the PC. The tools that are
+already installed stay.
+
+To add a tool later, edit the list and add the tool's repository to the token.
+
+A private tool must not check for updates by itself: it has no token. Toolbox
+does it.
 
 ## Good to know
 
@@ -57,7 +81,9 @@ An entry with a mistake is left out. The log tells why.
 - Updating a tool that is running closes it at once. Toolbox asks first.
 - Wireproxy UI starts again after an update, but you have to start the tunnel
   again yourself.
-- Whoever can change `tools.json` or publish a release of a tool decides what
+- Programs that run under your Windows account can read the token. This is why
+  it must be read-only and limited to a few repositories.
+- Whoever can change a list or publish a release of a tool decides what
   gets installed on your PCs. Protect the GitHub account.
 - The settings, the log and a copy of the list are in `%APPDATA%\Toolbox`.
 

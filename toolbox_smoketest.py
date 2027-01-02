@@ -6,6 +6,7 @@ Smoke test: the real app with the real releases (used by CI).
 Exit code 0 = OK; otherwise see smoketest-errors.txt. When the CI variable is
 set (GitHub Actions), it also installs an old Desk Clock and updates it.
 """
+import io
 import json
 import os
 import subprocess
@@ -84,6 +85,76 @@ def run(toolbox):
         expect("wrong entry left out",
                len(toolbox.parse_tools(json.dumps({"tools": [bad, entries[1]]}))), 1)
 
+    def private_tools():
+        """Connects a private list, with a made-up token and a fake GitHub."""
+        secret, answers = "github_pat_SMOKETEST", []
+        public = len(app.tools)
+        entry = {"name": "Secret", "repo": "tirlibibi17/no-such-repository",
+                 "installer": "Secret-Setup-{version}.exe", "exe": "Secret.exe",
+                 "app_id": "00000000-0000-0000-0000-000000000000"}
+        real_get, real_latest = toolbox.github_get, toolbox.Releases.latest_tag
+
+        def fake_get(path, token, *args):
+            answers.append((path, token))
+            if token != secret:
+                raise toolbox.GitHubError("GitHub refuses the token", 401)
+            return io.BytesIO(json.dumps({"tools": [entry]}).encode())
+
+        def connect(token):
+            in_tk(app.show_private)
+            window = app.private_window
+
+            def fill():
+                window.repo.set("https://github.com/me/list")
+                window.token.set(token)
+                window.connect()
+            in_tk(fill)
+            wait("answer", lambda: in_tk(
+                lambda: app.private_window is None
+                or window.connect_button.instate(["!disabled"])))
+            return window
+
+        toolbox.TOKEN_NAME = "Toolbox smoke test"
+        toolbox.github_get = fake_get
+        toolbox.Releases.latest_tag = lambda self: None if self.token else real_latest(self)
+        try:
+            window = connect("wrong")
+            expect("refused token", in_tk(lambda: window.message["text"]),
+                   "GitHub refuses the token")
+            expect("refused token not kept", (toolbox.read_token(), app.settings.private_list),
+                   (None, ""))
+            connect(secret)
+            expect("path and token sent", answers[-1], ("/repos/me/list/contents/tools.json", secret))
+            expect("token kept", toolbox.read_token(), secret)
+            expect("list kept", toolbox.Settings().private_list, "me/list")
+            check()
+            secret_tool = tool("Secret")
+            expect("private tool", (secret_tool.private, secret_tool.error, secret_tool.status),
+                   (True, None, "none"))
+            expect("one more tool", len(app.tools), public + 1)
+            screenshot("private")
+
+            toolbox.write_token("expired")     # the copy of the list is used
+            check()
+            expect("expired token", worker.private_error, "GitHub refuses the token")
+            expect("private tool still there", len(app.tools), public + 1)
+            screenshot("private-expired")
+
+            for name in os.listdir(toolbox.FOLDER):
+                with open(toolbox.path_of(name), encoding="utf-8") as f:
+                    if secret in f.read():
+                        raise RuntimeError(f"the token is in {name}")
+
+            in_tk(app.show_private)
+            in_tk(app.private_window.disconnect)
+            check()
+            expect("disconnected", (toolbox.read_token(), len(app.tools), worker.private_error,
+                                    os.path.exists(toolbox.path_of(toolbox.PRIVATE_COPY))),
+                   (None, public, None, False))
+        finally:
+            toolbox.delete_token()
+            toolbox.github_get, toolbox.Releases.latest_tag = real_get, real_latest
+
     def updates():
         """Install an old version, then update it while it runs."""
         clock = tool()
@@ -137,6 +208,7 @@ def run(toolbox):
             expect(t.name, (t.error, bool(t.latest)), (None, True))
         if not os.path.exists(toolbox.path_of("tools.json")):
             raise RuntimeError("no copy of the list was kept")
+        private_tools()
         if os.environ.get("CI"):
             updates()
 
@@ -153,7 +225,7 @@ def run(toolbox):
         toolbox.LIST_URL = address
         expect("status when the check fails", {t.status for t in app.tools}, {"error"})
         expect("saved list", len(toolbox.saved_list()), len(app.tools))
-        if len(app.tray.menu_items()) != 7 or not app.tray.is_alive():
+        if len(app.tray.menu_items()) != 8 or not app.tray.is_alive():
             raise RuntimeError("the tray icon is not working")
 
     def thread():

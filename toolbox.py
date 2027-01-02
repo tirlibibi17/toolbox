@@ -9,6 +9,9 @@ result in one window, and installs or updates the tools on request.
     that updates are waiting. Click the icon to open the window.
   * The list of tools is tools.json in Toolbox's own repository, so every PC
     gets the same list. A copy is kept for when GitHub cannot be reached.
+  * Tools in private repositories come from a second list, tools.json in a
+    private repository. It is chosen on each PC, with a GitHub token that is
+    kept in Windows Credential Manager ("Private tools..." in the tray menu).
   * The installed version is the one shown in Windows' "Installed apps".
   * Installers are checked against the SHA256SUMS.txt file of their release.
 
@@ -39,17 +42,24 @@ import webbrowser
 import winreg
 from tkinter import messagebox, ttk
 
+import pywintypes
 import win32api
 import win32con
+import win32cred
 import win32gui
 import win32process
+import win32timezone  # noqa: F401 (win32cred needs it; PyInstaller would miss it)
 
-from updater import Releases, Updater, clean_child_env, parse_version
+from updater import (GitHubError, Releases, Updater, clean_child_env, github_get,
+                     parse_version)
 
 APP_NAME = "Toolbox"
 REPO = "tirlibibi17/toolbox"
 INSTALLER_NAME = "Toolbox-Setup-{version}.exe"   # release file name
 LIST_URL = f"https://raw.githubusercontent.com/{REPO}/main/tools.json"
+TOKEN_URL = "https://github.com/settings/personal-access-tokens"
+TOKEN_NAME = "Toolbox: GitHub token"             # in Windows Credential Manager
+PRIVATE_COPY = "private-tools.json"              # copy of the private list
 MUTEX_NAME = "TirlibibiToolbox_SingleInstance"
 TRAY_CLASS = "TirlibibiToolboxTray"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -109,11 +119,13 @@ class Settings:
     def __init__(self):
         self.hidden = set()       # repositories hidden on this PC
         self.notified = {}        # {repository: version already announced}
+        self.private_list = ""    # repository of the private list, "" if none
         try:
             with open(path_of("config.json"), encoding="utf-8") as f:
                 data = json.load(f)
             self.hidden = {str(repo) for repo in data.get("hidden", [])}
             self.notified = dict(data.get("notified", {}))
+            self.private_list = str(data.get("private_list", ""))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, AttributeError) as exc:
@@ -122,16 +134,45 @@ class Settings:
     def save(self):
         try:
             write_file("config.json", json.dumps(
-                {"hidden": sorted(self.hidden), "notified": self.notified}, indent=2))
+                {"hidden": sorted(self.hidden), "notified": self.notified,
+                 "private_list": self.private_list}, indent=2))
         except OSError as exc:
             log(f"could not save the settings: {exc!r}")
+
+
+def read_token():
+    """The GitHub token for the private tools, or None."""
+    try:
+        blob = win32cred.CredRead(TOKEN_NAME, win32cred.CRED_TYPE_GENERIC)["CredentialBlob"]
+        return blob.decode("utf-16-le") or None
+    except pywintypes.error as exc:
+        if exc.winerror != 1168:               # ERROR_NOT_FOUND
+            log(f"could not read the token: {exc!r}")
+        return None
+
+
+def write_token(token):
+    win32cred.CredWrite({
+        "Type": win32cred.CRED_TYPE_GENERIC, "TargetName": TOKEN_NAME,
+        "UserName": "token", "CredentialBlob": token,
+        "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE}, 0)
+
+
+def delete_token():
+    try:
+        win32cred.CredDelete(TOKEN_NAME, win32cred.CRED_TYPE_GENERIC, 0)
+    except pywintypes.error as exc:
+        if exc.winerror != 1168:
+            raise
 
 
 # --------------------------------------------------------------------------
 # Tools
 # --------------------------------------------------------------------------
 class Tool:
-    """One entry of tools.json, and what is known about it on this PC."""
+    """One entry of tools.json, and what is known about it on this PC.
+
+    token: only for the entries of the private list."""
 
     RULES = {
         "name": r".{1,60}",
@@ -141,14 +182,15 @@ class Tool:
         "exe": r"[\w. -]+\.exe",
     }
 
-    def __init__(self, entry):
+    def __init__(self, entry, token=None):
         for key, rule in self.RULES.items():
             value = entry.get(key)
             if not isinstance(value, str) or not re.fullmatch(rule, value):
                 raise ValueError(f'"{key}" is missing or wrong: {value!r}')
             setattr(self, key, value)
         self.description = str(entry.get("description", ""))
-        self.releases = Releases(self.repo, self.installer, f"{APP_NAME}/{__version__}", log)
+        self.releases = Releases(self.repo, self.installer, f"{APP_NAME}/{__version__}", log, token)
+        self.private = token is not None
         self.installed = self.folder = None    # version and folder on this PC
         self.tag = None                        # latest release
         self.missing = []                      # files not attached to it yet
@@ -220,15 +262,22 @@ class Tool:
         return self.exe.lower().encode() in result.stdout.lower()
 
 
-def parse_tools(text):
+def parse_tools(text, token=None):
     """tools.json -> [Tool]. A wrong entry is left out, not the whole list."""
     tools = []
     for entry in json.loads(text)["tools"]:
         try:
-            tools.append(Tool(entry))
+            tools.append(Tool(entry, token))
         except (ValueError, AttributeError) as exc:
             log(f"entry left out of the list: {exc}")
-    return sorted(tools, key=lambda tool: tool.name.lower())
+    return tools
+
+
+def merge(public, private):
+    """Both lists in one, by name. A tool that is in both counts as public."""
+    known = {tool.repo.lower() for tool in public}
+    return sorted(public + [tool for tool in private if tool.repo.lower() not in known],
+                  key=lambda tool: tool.name.lower())
 
 
 def download_list():
@@ -240,6 +289,53 @@ def download_list():
     tools = parse_tools(text)
     write_file("tools.json", text)
     return tools
+
+
+def read_private_list(repo, token):
+    """Text and tools of the list in the private repository `repo`.
+
+    Raises RuntimeError with a message for the user, or URLError offline."""
+    try:
+        with github_get(f"/repos/{repo}/contents/tools.json", token, f"{APP_NAME}/{__version__}",
+                        "application/vnd.github.raw+json") as response:
+            text = response.read().decode("utf-8")
+    except GitHubError as exc:
+        if exc.code == 404:
+            raise RuntimeError(f"{repo} has no tools.json, or the token has no "
+                               "access to this repository") from exc
+        raise
+    try:
+        return text, parse_tools(text, token)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f"the tools.json file of {repo} is not valid: {exc!r}") from exc
+
+
+def download_private_list(settings):
+    """The private list, also copied to this PC. [] if this PC has none."""
+    repo = settings.private_list
+    if not repo:
+        return []
+    token = read_token()
+    if not token:
+        raise RuntimeError("the GitHub token is missing")
+    text, tools = read_private_list(repo, token)
+    if settings.private_list == repo:          # not disconnected in the meantime
+        write_file(PRIVATE_COPY, text)
+    return tools
+
+
+def saved_private_list(settings):
+    """The last private list downloaded."""
+    if not settings.private_list:
+        return []
+    try:
+        with open(path_of(PRIVATE_COPY), encoding="utf-8") as f:
+            return parse_tools(f.read(), read_token() or "")
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log(f"could not read the copy of the private list: {exc!r}")
+    return []
 
 
 def saved_list():
@@ -275,6 +371,7 @@ class Worker(threading.Thread):
         self.jobs = queue.Queue()
         self.checking = False
         self.checked_at = None                 # time of the last check
+        self.private_error = None              # why the private list is not up to date
 
     def check(self):
         self.jobs.put(self._check)
@@ -302,7 +399,7 @@ class Worker(threading.Thread):
             except Exception:
                 self.app.fail("error in the worker:\n" + traceback.format_exc())
             if job == self._check:
-                failed = any(tool.error for tool in self.app.tools)
+                failed = self.private_error or any(tool.error for tool in self.app.tools)
                 next_check = time.time() + (RETRY_INTERVAL_S if failed else CHECK_INTERVAL_S)
 
     def _check(self):
@@ -310,13 +407,19 @@ class Worker(threading.Thread):
         self.app.changed()
         try:
             try:
-                fresh = download_list()
+                public = download_list()
             except Exception as exc:
                 log(f"could not download the list, using the copy: {exc!r}")
-                fresh = None
-            if fresh is not None:
-                waiting = {tool.repo: tool for tool in self.app.tools if tool.busy}
-                self.app.tools = [waiting.get(tool.repo, tool) for tool in fresh]
+                public = [tool for tool in self.app.tools if not tool.private]
+            settings, self.private_error = self.app.settings, None
+            try:
+                private = download_private_list(settings)
+            except Exception as exc:
+                log(f"could not download the private list, using the copy: {exc!r}")
+                self.private_error = str(exc)
+                private = saved_private_list(settings)
+            waiting = {tool.repo: tool for tool in self.app.tools if tool.busy}
+            self.app.tools = [waiting.get(tool.repo, tool) for tool in merge(public, private)]
             tools = list(self.app.tools)
             if tools:
                 with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -460,6 +563,7 @@ class Tray(threading.Thread):
             ("Open Toolbox", lambda: app.call(app.show_window), False),
             ("Check now", app.worker.check, False),
             None,
+            ("Private tools...", lambda: app.call(app.show_private), False),
             ("Start with Windows", app.toggle_autostart, autostart_enabled()),
             (f"Check for a new Toolbox...  ({__version__})",
              app.updater.check_in_background, False),
@@ -557,6 +661,8 @@ class MainWindow:
         self.check_button.grid(row=0, column=2, padx=8)
         self.all_button = ttk.Button(bar, command=lambda: app.install(app.outdated()))
         self.all_button.grid(row=0, column=3)
+        self.private_error = ttk.Label(outer, foreground="#b91c1c", wraplength=app.pixels(780))
+        self.private_error.grid(row=2, column=0, sticky="w", pady=(12, 0))
         self.refresh()
         self.raise_()
 
@@ -592,6 +698,11 @@ class MainWindow:
             time.strftime("Checked at %H:%M", time.localtime(worker.checked_at))
             if worker.checked_at else "Not checked yet"))
         self.check_button.state(["disabled" if worker.checking else "!disabled"])
+        self.private_error.configure(text=f"Private tools: {worker.private_error}")
+        if worker.private_error:
+            self.private_error.grid()
+        else:
+            self.private_error.grid_remove()
         self.hidden_box.configure(text=f"Show hidden tools ({len(hidden)})")
         if hidden:
             self.hidden_box.grid()
@@ -680,6 +791,131 @@ class NotesWindow:
             self.text.configure(state="disabled")
 
 
+class PrivateWindow:
+    """Chooses the private list and its token on this PC."""
+
+    def __init__(self, app):
+        self.app = app
+        self.window = tk.Toplevel(app.root)
+        self.window.title("Private tools")
+        self.window.resizable(False, False)
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+        self.window.bind("<Escape>", lambda event: self.close())
+        self.window.bind("<Return>", lambda event: self.connect())
+        outer = ttk.Frame(self.window, padding=16)
+        outer.grid()
+        outer.columnconfigure(1, weight=1)
+        ttk.Label(outer, wraplength=app.pixels(460), text=(
+            "Tools in private repositories come from a second list: the tools.json file "
+            "of a private repository. The token must be able to read the Contents of that "
+            "repository and of each tool's, and nothing else.")).grid(
+                row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        self.repo = tk.StringVar(self.window, app.settings.private_list)
+        self.token = tk.StringVar(self.window)
+        for row, (text, variable, show) in enumerate(
+                (("List (owner/repository)", self.repo, ""), ("GitHub token", self.token, "*")), 1):
+            ttk.Label(outer, text=text).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=4)
+            entry = ttk.Entry(outer, textvariable=variable, show=show, width=46)
+            entry.grid(row=row, column=1, sticky="ew", pady=4)
+            if row == 1:
+                entry.focus_set()
+        self.message = ttk.Label(outer, wraplength=app.pixels(460))
+        self.message.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        bar = ttk.Frame(outer)
+        bar.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(16, 0))
+        bar.columnconfigure(1, weight=1)
+        ttk.Button(bar, text="Create a token...",
+                   command=lambda: webbrowser.open(TOKEN_URL)).grid(row=0, column=0)
+        self.remove_button = ttk.Button(bar, text="Disconnect", command=self.disconnect)
+        self.remove_button.grid(row=0, column=2, padx=8)
+        self.connect_button = ttk.Button(bar, text="Connect", command=self.connect)
+        self.connect_button.grid(row=0, column=3)
+        if app.settings.private_list:
+            self.say("Connected. Leave the token empty to keep the current one.")
+        else:
+            self.remove_button.state(["disabled"])
+        self.raise_()
+
+    def raise_(self):
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_force()
+
+    def close(self):
+        self.window.destroy()
+        self.app.private_window = None
+
+    def say(self, text, colour=MainWindow.GREY):
+        self.message.configure(text=text, foreground=colour)
+
+    def connect(self):
+        """Tries the list and the token, and keeps them only if they work."""
+        if self.connect_button.instate(["disabled"]):
+            return
+        repo = self.repo.get().strip().removeprefix("https://github.com/").strip("/")
+        token = self.token.get().strip() or read_token()
+        if not re.fullmatch(Tool.RULES["repo"], repo):
+            self.say("Type the repository of the list as owner/repository.", "#b91c1c")
+            return
+        if not token:
+            self.say("Paste a GitHub token.", "#b91c1c")
+            return
+        self.connect_button.state(["disabled"])
+        self.remove_button.state(["disabled"])
+        self.say("Checking...")
+
+        def work():
+            try:
+                text, _ = read_private_list(repo, token)
+                error = None
+            except Exception as exc:
+                log(f"could not connect the private list: {exc!r}")
+                text, error = None, str(exc)
+            self.app.call(lambda: self.checked(repo, token, text, error))
+        threading.Thread(target=work, daemon=True).start()
+
+    def checked(self, repo, token, text, error):
+        if not self.window.winfo_exists():     # closed in the meantime: cancelled
+            return
+        if not error:
+            try:
+                write_token(token)
+                write_file(PRIVATE_COPY, text)
+            except (OSError, pywintypes.error) as exc:
+                log(f"could not keep the private list: {exc!r}")
+                error = f"Could not save: {exc}"
+        if error:
+            self.connect_button.state(["!disabled"])
+            if self.app.settings.private_list:
+                self.remove_button.state(["!disabled"])
+            self.say(error, "#b91c1c")
+            return
+        self.app.settings.private_list = repo
+        self.app.settings.save()
+        log(f"private list: {repo}")
+        self.close()
+        self.app.worker.check()
+        self.app.show_window()
+
+    def disconnect(self):
+        app = self.app
+        app.settings.private_list = ""
+        app.settings.save()
+        try:
+            delete_token()
+            os.remove(path_of(PRIVATE_COPY))
+        except FileNotFoundError:
+            pass
+        except (OSError, pywintypes.error) as exc:
+            log(f"could not remove the private list: {exc!r}")
+            self.say(f"Could not remove everything: {exc}", "#b91c1c")
+            app.worker.check()
+            return
+        log("private list: none")
+        self.close()
+        app.worker.check()
+
+
 # --------------------------------------------------------------------------
 # The app
 # --------------------------------------------------------------------------
@@ -690,10 +926,11 @@ class App:
         self.notifications = []
         self.calls = queue.Queue()             # work for the Tk thread
         self.settings = Settings()
-        self.tools = saved_list()
+        self.tools = merge(saved_list(), saved_private_list(self.settings))
         for tool in self.tools:
             tool.read_installed()
         self.window = None
+        self.private_window = None
 
         self.root = tk.Tk()
         self.root.withdraw()
@@ -759,6 +996,12 @@ class App:
             self.window.raise_()
         else:
             self.window = MainWindow(self)
+
+    def show_private(self):
+        if self.private_window:
+            self.private_window.raise_()
+        else:
+            self.private_window = PrivateWindow(self)
 
     def confirm(self, text):
         return messagebox.askokcancel(APP_NAME, text, parent=self.window and self.window.window)
